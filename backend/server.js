@@ -67,9 +67,6 @@ let queues = services.map(service => {
     customers
   };
 });
-
-
-
 let nextCustomerId = 1;
 
 let queueHistory = [];
@@ -78,19 +75,127 @@ let queueHistory = [];
 app.get('/', (req, res) => {
   res.json({ message: 'QueueSmart backend is running!' });
 });
+function getServiceWaitAnalytics(service) {
+  const historyRows = db.prepare(`
+    SELECT
+      (julianday(h.completed_at) - julianday(qe.join_time)) * 1440.0 AS elapsedMinutes
+    FROM QueueHistory h
+    JOIN QueueEntry qe ON h.customer_id = qe.entry_id
+    WHERE h.service_id = ?
+      AND h.status = 'served'
+      AND qe.join_time IS NOT NULL
+      AND h.completed_at IS NOT NULL
+  `).all(service.id);
 
+  const validDurations = historyRows
+    .map((row) => Number(row.elapsedMinutes))
+    .filter((mins) => Number.isFinite(mins) && mins > 0);
+
+  const isHistoricallyCalibrated = validDurations.length >= 3;
+  const calibratedDuration = isHistoricallyCalibrated
+    ? Math.max(1, Math.round(validDurations.reduce((sum, val) => sum + val, 0) / validDurations.length))
+    : service.duration;
+
+  const waitingRow = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM QueueEntry qe
+    JOIN Queue q ON qe.queue_id = q.queue_id
+    WHERE q.service_id = ?
+      AND qe.status = 'waiting'
+  `).get(service.id);
+
+  const waitingCount = waitingRow ? waitingRow.count : 0;
+  const totalEstimatedWait = waitingCount * calibratedDuration;
+
+  return {
+    serviceId: service.id,
+    serviceName: service.name,
+    baseDuration: service.duration,
+    calibratedDuration,
+    isHistoricallyCalibrated,
+    historicalSampleCount: validDurations.length,
+    waitingCount,
+    totalEstimatedWait,
+  };
+}
+
+function getSmartRecommendation(targetService) {
+  const currentStats = getServiceWaitAnalytics(targetService);
+
+  const allOpenServices = db.prepare(`
+    SELECT
+      s.service_id AS id,
+      s.service_name AS name,
+      s.description,
+      s.expected_duration AS duration,
+      s.priority_level AS priority
+    FROM Service s
+    JOIN Queue q ON q.service_id = s.service_id
+    WHERE q.status = 'open'
+      AND s.service_id != ?
+  `).all(targetService.id);
+
+  const fasterCandidates = [];
+
+  for (const candidate of allOpenServices) {
+    const candidateStats = getServiceWaitAnalytics(candidate);
+    const timeSaved = currentStats.totalEstimatedWait - candidateStats.totalEstimatedWait;
+
+    if ((currentStats.totalEstimatedWait > 20 || timeSaved >= 10) && timeSaved > 0) {
+      fasterCandidates.push({
+        recommendedServiceId: candidate.id,
+        recommendedServiceName: candidate.name,
+        currentWait: currentStats.totalEstimatedWait,
+        recommendedWait: candidateStats.totalEstimatedWait,
+        timeSaved,
+      });
+    }
+  }
+
+  if (fasterCandidates.length === 0) {
+    return {
+      analytics: currentStats,
+      smartRecommendation: null,
+    };
+  }
+
+  // Find the minimum wait among all faster alternatives, and return all tied fastest options
+  const minWait = Math.min(...fasterCandidates.map((item) => item.recommendedWait));
+  const tiedFastest = fasterCandidates.filter((item) => item.recommendedWait === minWait);
+
+  return {
+    analytics: currentStats,
+    smartRecommendation: {
+      ...tiedFastest[0],
+      alternatives: tiedFastest,
+    },
+  };
+}
 // Get all services
 app.get('/api/services', (req, res) => {
-    const servicesFromDatabase = db.prepare(`
-        SELECT
-            service_id AS id,
-            service_name AS name,
-            description,
-            expected_duration AS duration,
-            priority_level AS priority
-        FROM Service
-    `).all();
-    return res.json(servicesFromDatabase);
+  const servicesFromDatabase = db.prepare(`
+    SELECT
+      service_id AS id,
+      service_name AS name,
+      description,
+      expected_duration AS duration,
+      priority_level AS priority
+    FROM Service
+  `).all();
+
+  const enrichedServices = servicesFromDatabase.map((service) => {
+    const analytics = getServiceWaitAnalytics(service);
+    return {
+      ...service,
+      waitingCount: analytics.waitingCount,
+      calibratedDuration: analytics.calibratedDuration,
+      isHistoricallyCalibrated: analytics.isHistoricallyCalibrated,
+      historicalSampleCount: analytics.historicalSampleCount,
+      estimatedNextWait: (analytics.waitingCount + 1) * analytics.calibratedDuration,
+    };
+  });
+
+  return res.json(enrichedServices);
 });
 
 app.post('/api/services',(req,res) => {
@@ -585,9 +690,17 @@ const position = queue.customers.length + 1;
   notifyJoined(customer, service);
   notifyCloseToServed(queue, service);
 
+  const { analytics, smartRecommendation } = getSmartRecommendation(service);
+
   return res.status(201).json({
     message: 'Successfully joined the queue.',
-    customer
+    customer: {
+      ...customer,
+      estimatedWait: position * analytics.calibratedDuration,
+    },
+    calibratedDuration: analytics.calibratedDuration,
+    isHistoricallyCalibrated: analytics.isHistoricallyCalibrated,
+    smartRecommendation,
   });
 });
 
@@ -602,7 +715,7 @@ app.get('/api/queues/:serviceId', (req, res) => {
       error: 'Service or queue not found.'
     });
   }
-
+  const { analytics, smartRecommendation } = getSmartRecommendation(service);
   const customers = db.prepare(`
     SELECT
       qe.entry_id AS id,
@@ -634,6 +747,11 @@ app.get('/api/queues/:serviceId', (req, res) => {
 
   return res.json({
     serviceName: service.name,
+    baseDuration: analytics.baseDuration,
+    calibratedDuration: analytics.calibratedDuration,
+    isHistoricallyCalibrated: analytics.isHistoricallyCalibrated,
+    historicalSampleCount: analytics.historicalSampleCount,
+    smartRecommendation,
     customers
   });
   });

@@ -37,6 +37,24 @@ async function registerUser(email) {
 beforeEach(() => {
   resetUsers();
   resetNotifications();
+
+  db.prepare(`
+    INSERT OR IGNORE INTO Service (service_id, service_name, description, expected_duration, priority_level)
+    VALUES (1, 'Test Service', 'Used by notification tests', 10, 'low')
+  `).run();
+
+  db.prepare(`
+    INSERT OR IGNORE INTO Queue (queue_id, service_id, status)
+    VALUES (1, 1, 'open')
+  `).run();
+
+  const insertEntry = db.prepare(`
+    INSERT OR IGNORE INTO QueueEntry (entry_id, queue_id, customer_name, position, status)
+    VALUES (?, 1, 'Test Customer', 1, 'waiting')
+  `);
+  insertEntry.run(1);
+  insertEntry.run(2);
+  insertEntry.run(5);
 });
 
 describe('notification logic', () => {
