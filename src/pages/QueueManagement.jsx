@@ -1,4 +1,3 @@
-
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api";
@@ -13,6 +12,9 @@ export default function QueueManagement() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  // Walk-in customer state
+  const [walkInName, setWalkInName] = useState("");
 
   // Load available services from the backend
   useEffect(() => {
@@ -74,6 +76,39 @@ export default function QueueManagement() {
   const refreshQueue = async () => {
     const data = await apiRequest(`/api/queues/${selected}`);
     setPeople(data.customers);
+  };
+
+  // Add a walk-in customer to the selected service queue
+  const handleAddWalkIn = async (e) => {
+    e.preventDefault();
+    if (!selected || !walkInName.trim()) return;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const result = await apiRequest(
+        `/api/queues/${selected}/join`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            customerName: walkInName.trim(),
+            // userId is omitted so SQLite stores NULL (guest walk-in)
+          }),
+        }
+      );
+
+      setNotice(
+        `Added ${result.customer.customerName} to position #${result.customer.position}.`
+      );
+      setWalkInName("");
+      await refreshQueue();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   // Serve the next customer
@@ -156,6 +191,30 @@ export default function QueueManagement() {
         <p role="alert" style={{ color: "red" }}>
           {error}
         </p>
+      )}
+
+      {/* Walk-In Customer Form */}
+      {selected && (
+        <form onSubmit={handleAddWalkIn} style={{ margin: "1rem 0" }}>
+          <label htmlFor="walkInName">Add Walk-In Customer: </label>
+          <input
+            id="walkInName"
+            type="text"
+            placeholder="Customer Name"
+            value={walkInName}
+            maxLength={100}
+            required
+            disabled={busy}
+            onChange={(e) => setWalkInName(e.target.value)}
+          />
+          <button
+            type="submit"
+            disabled={busy || !walkInName.trim()}
+            style={{ marginLeft: "0.5rem" }}
+          >
+            Add Walk-In
+          </button>
+        </form>
       )}
 
       <button

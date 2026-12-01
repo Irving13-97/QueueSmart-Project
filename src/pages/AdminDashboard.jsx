@@ -110,4 +110,5 @@ export default function AdminDashboard() {
       </Link>
     </div>
   );
+  
 }
