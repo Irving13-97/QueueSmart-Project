@@ -1,12 +1,18 @@
 const userKey = 'queuesmart_user';
+const tokenKey = 'queuesmart_token';
 
 export async function apiRequest(path, options = {}) {
   let response;
+  const token = getAuthToken();
 
   try {
     response = await fetch(path, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...options.headers },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
     });
   } catch {
     throw new Error('Could not reach the server. Is the backend running?');
@@ -32,4 +38,13 @@ export function setCurrentUser(user) {
 
 export function clearCurrentUser() {
   localStorage.removeItem(userKey);
+  localStorage.removeItem(tokenKey);
+}
+
+export function setAuthToken(token) {
+  localStorage.setItem(tokenKey, token);
+}
+
+export function getAuthToken() {
+  return localStorage.getItem(tokenKey);
 }

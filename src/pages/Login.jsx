@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { apiRequest, setCurrentUser } from '../api';
+import { apiRequest, setCurrentUser, setAuthToken } from '../api';
 import '../App.css';
 
 export default function Login() {
@@ -28,11 +28,12 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const { user } = await apiRequest('/api/auth/login', {
+      const { user, token } = await apiRequest('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
       setCurrentUser(user);
+      setAuthToken(token);
       navigate(user.role === 'admin' ? '/admin-dashboard' : '/user-dashboard');
     } catch (err) {
       setError(err.message);

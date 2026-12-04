@@ -93,20 +93,20 @@ export default function AdminDashboard() {
         ))}
       </div>
 
-      <Link to="/service-management">
-        Service Management
-      </Link>
-
-      <br />
-
-      <Link to="/queue-management">
+    <Link to="/queue-management">
         Queue Management
       </Link>
 
       <br />
 
-      <Link to="/" onClick={clearCurrentUser}>
-        Log Out
+    <Link to="/admin-reports">
+        Administrator Reports
+      </Link>
+
+      <br />
+
+    <Link to="/" onClick={clearCurrentUser}>
+      Log Out
       </Link>
     </div>
   );

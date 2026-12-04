@@ -3,6 +3,7 @@ import { fileURLToPath } from 'url';
 import authRouter, { findUserById } from './auth.js';
 import notificationsRouter, { notifyJoined, notifyCloseToServed } from './notifications.js';
 import db from './database/db.js';
+import reportsRouter from './reports.js';
 
 const app = express();
 const PORT = 3000;
@@ -10,6 +11,7 @@ const PORT = 3000;
 app.use(express.json());
 app.use('/api/auth', authRouter);
 app.use('/api/notifications', notificationsRouter);
+app.use('/api/reports', reportsRouter);
 
 let services = db.prepare(`
     SELECT

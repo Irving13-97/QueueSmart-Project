@@ -11,6 +11,8 @@ const CONTACT_MAX = 100;
 const PREFERENCES_MAX = 500;
 
 const ADMIN_EMAIL = 'admin@queuesmart.com';
+const sessions = new Map();
+const SESSION_DURATION = 8 * 60 * 60 * 1000;
 
 // The database uses the role names from the schema, the API keeps the short names the frontend expects
 const ROLE_TO_DB = { user: 'User', admin: 'Administrator' };
@@ -108,6 +110,51 @@ export const resetUsers = db.transaction(() => {
 export function findUserById(id) {
   const row = findByIdStatement.get(id);
   return row ? publicUser(row) : undefined;
+}
+
+export function requireAuth(req, res, next) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({
+            error: 'Authentication required'
+        });
+    }
+
+    const token = authHeader.slice(7);
+    const session = sessions.get(token);
+
+    if (!session || session.expiresAt <= Date.now()) {
+        sessions.delete(token);
+
+        return res.status(401).json({
+            error: 'Invalid or expired session'
+        });
+    }
+
+    const user = findUserById(session.userId);
+
+    if (!user) {
+        sessions.delete(token);
+
+        return res.status(401).json({
+            error: 'User not found'
+        });
+    }
+
+    req.user = user;
+
+    next();
+}
+
+export function requireAdmin(req, res, next) {
+    if (!req.user || req.user.role !== 'admin') {
+        return res.status(403).json({
+            error: 'Administrator access required'
+        });
+    }
+
+    next();
 }
 
 export function validateRegistration({ name, email, password }) {
@@ -220,9 +267,16 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
 
+  const token = randomBytes(32).toString('hex');
+  sessions.set(token, {
+      userId: user.id,
+      expiresAt: Date.now() + SESSION_DURATION
+  });
+
   return res.json({
-    message: 'Login successful',
-    user: publicUser(user)
+      message: 'Login successful',
+      user: publicUser(user),
+      token
   });
 });
 
