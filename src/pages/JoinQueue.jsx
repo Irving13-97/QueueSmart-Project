@@ -62,9 +62,9 @@ export default function JoinQueue() {
       return;
     }
 
-    requestBrowserNotificationPermission();
-
     try {
+      await requestBrowserNotificationPermission();
+
       const result = await apiRequest(
         `/api/queues/${service.id}/join`,
         {

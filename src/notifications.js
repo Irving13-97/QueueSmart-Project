@@ -11,9 +11,9 @@ export async function markNotificationViewed(id) {
 }
 
 // Browsers only show the permission prompt when this runs during a user action, like a click.
-export function requestBrowserNotificationPermission() {
+export async function requestBrowserNotificationPermission() {
   if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission();
+    await Notification.requestPermission();
   }
 }
 
