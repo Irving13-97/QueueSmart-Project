@@ -4,6 +4,14 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it, vi } from 'vitest';
 
+async function runSeed() {
+  vi.resetModules();
+  const { seedDefaultServices } = await import('../database/seed.js');
+  const { default: db } = await import('../database/db.js');
+  seedDefaultServices();
+  db.close();
+}
+
 it('creates a persistent database and preserves services across repeated seeding', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'queuesmart-test-'));
   const filename = join(directory, 'queue.db');
@@ -11,8 +19,7 @@ it('creates a persistent database and preserves services across repeated seeding
   try {
     vi.resetModules();
     await import('../database/setup.js');
-    vi.resetModules();
-    await import('../database/seed.js');
+    await runSeed();
 
     const first = new Database(filename);
     try {
@@ -22,8 +29,7 @@ it('creates a persistent database and preserves services across repeated seeding
       first.close();
     }
 
-    vi.resetModules();
-    await import('../database/seed.js');
+    await runSeed();
     const reopened = new Database(filename, { readonly: true });
     try {
       expect(reopened.prepare('SELECT service_name, expected_duration FROM Service ORDER BY service_id').all()).toEqual([

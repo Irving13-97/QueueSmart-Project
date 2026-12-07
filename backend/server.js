@@ -3,6 +3,7 @@ import { fileURLToPath } from 'url';
 import authRouter, { findUserById, requireAuth, requireAdmin } from './auth.js';
 import notificationsRouter, { notifyJoined, notifyCloseToServed } from './notifications.js';
 import db from './database/db.js';
+import { seedDefaultServices } from './database/seed.js';
 import reportsRouter from './reports.js';
 import cors from 'cors';
 
@@ -14,6 +15,12 @@ app.use(express.json());
 app.use('/api/auth', authRouter);
 app.use('/api/notifications', notificationsRouter);
 app.use('/api/reports', reportsRouter);
+
+// The hosted database starts empty after each restart, so seed it before
+// services are loaded. Tests manage their own data.
+if (process.env.NODE_ENV !== 'test') {
+  seedDefaultServices();
+}
 
 let services = db.prepare(`
     SELECT
