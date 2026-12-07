@@ -184,8 +184,16 @@ describe('Root & Service Management Endpoints', () => {
 
       expect(joined.status).toBe(201);
 
+      const loginRes = await request(app)
+        .post('/api/auth/login')
+        .send({
+          email: 'admin@queuesmart.com',
+          password: 'admin123'
+        });
+
       const served = await request(app)
-        .post(`/api/queues/${serviceId}/serve-next`);
+        .post(`/api/queues/${serviceId}/serve-next`)
+        .set('Authorization', `Bearer ${loginRes.body.token}`);
 
       expect(served.status).toBe(200);
 

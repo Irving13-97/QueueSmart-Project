@@ -15,6 +15,16 @@ import {
 const ADMIN_ID = 1;
 const service = { id: 1, name: 'Test Service' };
 
+async function loginAsAdmin() {
+  const res = await request(app)
+    .post('/api/auth/login')
+    .send({
+      email: 'admin@queuesmart.com',
+      password: 'admin123',
+    });
+  return res.body.token;
+}
+
 async function createService() {
   const res = await request(app).post('/api/services').send({
     name: 'Notification Test Service',
@@ -183,7 +193,16 @@ describe('queue triggers', () => {
 
     expect(getNotifications().filter(note => note.customerId === third.body.customer.id && note.type === 'almost_ready')).toHaveLength(0);
 
-    await request(app).post(`/api/queues/${newService.id}/serve-next`);
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'admin@queuesmart.com',
+        password: 'admin123',
+      });
+
+    await request(app)
+      .post(`/api/queues/${newService.id}/serve-next`)
+      .set('Authorization', `Bearer ${loginRes.body.token}`);
 
     expect(getNotifications().filter(note => note.customerId === third.body.customer.id && note.type === 'almost_ready')).toHaveLength(1);
   });

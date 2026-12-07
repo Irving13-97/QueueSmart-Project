@@ -1,13 +1,15 @@
 ﻿import express from 'express';
 import { fileURLToPath } from 'url';
-import authRouter, { findUserById } from './auth.js';
+import authRouter, { findUserById, requireAuth, requireAdmin } from './auth.js';
 import notificationsRouter, { notifyJoined, notifyCloseToServed } from './notifications.js';
 import db from './database/db.js';
 import reportsRouter from './reports.js';
+import cors from 'cors';
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
+app.use(cors());
 app.use(express.json());
 app.use('/api/auth', authRouter);
 app.use('/api/notifications', notificationsRouter);
@@ -33,8 +35,6 @@ db.prepare(`
         WHERE q.service_id = s.service_id
     )
 `).run();
-
-
 
 let queues = services.map(service => {
   const customers = db.prepare(`
@@ -73,10 +73,29 @@ let nextCustomerId = 1;
 
 let queueHistory = [];
 
+function parseServiceDuration(duration) {
+  if (typeof duration === 'boolean' || duration === null || duration === '') {
+    return null;
+  }
+
+  if (typeof duration !== 'number' && typeof duration !== 'string') {
+    return null;
+  }
+
+  const serviceDuration = typeof duration === 'number' ? duration : Number(duration);
+
+  if (!Number.isFinite(serviceDuration) || serviceDuration <= 0) {
+    return null;
+  }
+
+  return serviceDuration;
+}
+
 // Test endpoint
 app.get('/', (req, res) => {
   res.json({ message: 'QueueSmart backend is running!' });
 });
+
 function getServiceWaitAnalytics(service) {
   const historyRows = db.prepare(`
     SELECT
@@ -173,6 +192,7 @@ function getSmartRecommendation(targetService) {
     },
   };
 }
+
 // Get all services
 app.get('/api/services', (req, res) => {
   const servicesFromDatabase = db.prepare(`
@@ -200,203 +220,198 @@ app.get('/api/services', (req, res) => {
   return res.json(enrichedServices);
 });
 
-app.post('/api/services',(req,res) => {
-    const{name, description, duration, priority} = req.body;
+app.post('/api/services', (req, res) => {
+  const { name, description, duration, priority } = req.body ?? {};
 
-    if(!name || !description || duration === undefined || !priority){
-        return res.status(400).json({
-            error: 'All fields are required'
-        });
-    }
-
-    if(
-        typeof name !== 'string' ||
-        typeof description !== 'string' ||
-        name.trim().length === 0 ||
-        name.trim().length > 100 ||
-        description.trim().length === 0
-    ){
-        return res.status(400).json({
-            error: 'Name must be 1-100 characters, and description is required'
-        });
-    }
-
-    const serviceDuration = Number(duration);
-
-    if (!Number.isFinite(serviceDuration) || serviceDuration <= 0){
-        return res.status(400).json({
-            error: 'Duration must be a positive number'
-        });
-    }
-
-    if(!['low', 'medium', 'high'].includes(priority)){
-        return res.status(400).json({
-            error: 'Priority must be low, medium, or high'
-        });
-    }
-
-    const result = db.prepare(`
-        INSERT INTO Service
-        (service_name, description, expected_duration, priority_level)
-        VALUES (?, ?, ?, ?)
-      `).run(
-        name.trim(),
-        description.trim(),
-        serviceDuration,
-        priority
-      );
-
-      const newService = {
-        id: Number(result.lastInsertRowid),
-        name: name.trim(),
-        description: description.trim(),
-        duration: serviceDuration,
-        priority
-      };
-
-      services.push(newService);
-
-      db.prepare(`
-      INSERT INTO Queue (service_id, status)
-      VALUES (?, 'open')
-      `).run(newService.id);
-
-
-      queues.push({
-          serviceId: newService.id,
-          customers: []
-      });
-
-    return res.status(201).json({
-        message: 'Service created successfully',
-        service: newService
+  if (!name || !description || duration === undefined || !priority) {
+    return res.status(400).json({
+      error: 'All fields are required'
     });
+  }
 
+  if (
+    typeof name !== 'string' ||
+    typeof description !== 'string' ||
+    name.trim().length === 0 ||
+    name.trim().length > 100 ||
+    description.trim().length === 0
+  ) {
+    return res.status(400).json({
+      error: 'Name must be 1-100 characters, and description is required'
+    });
+  }
+
+  const serviceDuration = parseServiceDuration(duration);
+
+  if (serviceDuration === null) {
+    return res.status(400).json({
+      error: 'Duration must be a positive number'
+    });
+  }
+
+  if (!['low', 'medium', 'high'].includes(priority)) {
+    return res.status(400).json({
+      error: 'Priority must be low, medium, or high'
+    });
+  }
+
+  const result = db.prepare(`
+      INSERT INTO Service
+      (service_name, description, expected_duration, priority_level)
+      VALUES (?, ?, ?, ?)
+    `).run(
+      name.trim(),
+      description.trim(),
+      serviceDuration,
+      priority
+    );
+
+  const newService = {
+    id: Number(result.lastInsertRowid),
+    name: name.trim(),
+    description: description.trim(),
+    duration: serviceDuration,
+    priority
+  };
+
+  services.push(newService);
+
+  db.prepare(`
+    INSERT INTO Queue (service_id, status)
+    VALUES (?, 'open')
+  `).run(newService.id);
+
+  queues.push({
+    serviceId: newService.id,
+    customers: []
+  });
+
+  return res.status(201).json({
+    message: 'Service created successfully',
+    service: newService
+  });
 });
 
 app.put('/api/services/:id', (req, res) => {
-    const serviceId= Number(req.params.id);
+  const serviceId = Number(req.params.id);
 
-    //const service = services.find(item => item.id === serviceId);
+  const service = db.prepare(`
+    SELECT
+        service_id AS id,
+        service_name AS name,
+        description,
+        expected_duration AS duration,
+        priority_level AS priority
+      FROM Service
+      WHERE service_id = ?
+  `).get(serviceId);
 
-    const service = db.prepare(`
+  if (!service) {
+    return res.status(404).json({
+      error: 'Service not found'
+    });
+  }
+
+  const { name, description, duration, priority } = req.body ?? {};
+
+  if (!name || !description || duration === undefined || !priority) {
+    return res.status(400).json({
+      error: 'All fields are required'
+    });
+  }
+
+  if (
+    typeof name !== 'string' ||
+    typeof description !== 'string' ||
+    name.trim().length === 0 ||
+    name.trim().length > 100 ||
+    description.trim().length === 0
+  ) {
+    return res.status(400).json({
+      error: 'Name must be 1-100 characters, and description is required'
+    });
+  }
+
+  const serviceDuration = parseServiceDuration(duration);
+
+  if (serviceDuration === null) {
+    return res.status(400).json({
+      error: 'Duration must be a positive number'
+    });
+  }
+
+  if (!['low', 'medium', 'high'].includes(priority)) {
+    return res.status(400).json({
+      error: 'Priority must be low, medium, or high'
+    });
+  }
+
+  db.prepare(`
+      UPDATE Service
+      SET service_name = ?,
+          description = ?,
+          expected_duration = ?,
+          priority_level = ?
+      WHERE service_id = ?
+  `).run(
+    name.trim(),
+    description.trim(),
+    serviceDuration,
+    priority,
+    serviceId
+  );
+
+  service.name = name.trim();
+  service.description = description.trim();
+  service.duration = serviceDuration;
+  service.priority = priority;
+
+  const memoryService = services.find(item => item.id === serviceId);
+  if (memoryService) {
+    Object.assign(memoryService, service);
+  }
+
+  return res.json({
+    message: 'Service updated successfully',
+    service
+  });
+});
+
+app.delete('/api/services/:id', (req, res) => {
+  const serviceId = Number(req.params.id);
+
+  if (!Number.isInteger(serviceId) || serviceId <= 0) {
+    return res.status(400).json({
+      error: 'Invalid service ID'
+    });
+  }
+
+  const deletedService = db.prepare(`
       SELECT
           service_id AS id,
           service_name AS name,
           description,
           expected_duration AS duration,
           priority_level AS priority
-        FROM Service
-        WHERE service_id = ?
-    `).get(serviceId);
+      FROM Service
+      WHERE service_id = ?
+  `).get(serviceId);
 
-
-    if(!service){
-        return res.status(404).json({
-            error: 'Service not found'
-        });
-    }
-
-    const {name, description, duration, priority} = req.body;
-
-    if(!name || !description || duration === undefined || !priority){
-        return res.status(400).json({
-            error: 'All fields are required'
-        });
-    }
-
-    if(
-        typeof name !== 'string' ||
-        typeof description !== 'string' ||
-        name.trim().length === 0 ||
-        name.trim().length > 100 ||
-        description.trim().length === 0
-    ){
-        return res.status(400).json({
-            error: 'Name must be 1-100 characters, and description is required'
-        });
-    }
-
-    const serviceDuration = Number(duration);
-
-    if (!Number.isFinite(serviceDuration) || serviceDuration <= 0){
-        return res.status(400).json({
-            error: 'Duration must be a positive number'
-        });
-    }
-
-    if(!['low', 'medium', 'high'].includes(priority)){
-        return res.status(400).json({
-            error: 'Priority must be low, medium, or high'
-        });
-    }
-
-    db.prepare(`
-        UPDATE Service
-        SET service_name = ?,
-            description = ?,
-            expected_duration = ?,
-            priority_level = ?
-        WHERE service_id = ?
-    `).run(
-        name.trim(),
-        description.trim(),
-        serviceDuration,
-        priority,
-        serviceId
-    );
-
-    service.name = name.trim();
-    service.description = description.trim();
-    service.duration = serviceDuration;
-    service.priority = priority;
-
-    const memoryService = services.find(item => item.id === serviceId);
-    if (memoryService) {
-        Object.assign(memoryService, service);
-    }
-
-    return res.json({
-        message: 'Service updated successfully',
-        service
-    });
-});
-
-app.delete('/api/services/:id', (req, res) =>{
-  const serviceId = Number(req.params.id);
-
-  if (!Number.isInteger(serviceId) || serviceId <= 0){
-    return res.status(400).json({
-      error: 'Invalid service ID'
+  if (!deletedService) {
+    return res.status(404).json({
+      error: 'Service not found'
     });
   }
 
-    const deletedService = db.prepare(`
-        SELECT
-            service_id AS id,
-            service_name AS name,
-            description,
-            expected_duration AS duration,
-            priority_level AS priority
-        FROM Service
-        WHERE service_id = ?
-    `).get(serviceId);
-
-    if (!deletedService) {
-        return res.status(404).json({
-            error: 'Service not found'
-        });
-    }
-
   const queue = queues.find(item => item.serviceId === serviceId);
 
-  if(queue && queue.customers.length > 0){
+  if (queue && queue.customers.length > 0) {
     return res.status(409).json({
       error: 'Cannot delete a service while customers are waiting'
     });
   }
 
-    const existingHistory = db.prepare(`
+  const existingHistory = db.prepare(`
     SELECT COUNT(*) AS total
     FROM QueueHistory
     WHERE service_id = ?
@@ -407,7 +422,8 @@ app.delete('/api/services/:id', (req, res) =>{
       error: 'Cannot delete a service that has completed history records'
     });
   }
-      const deleteServiceTransaction = db.transaction(() => {
+
+  const deleteServiceTransaction = db.transaction(() => {
     db.prepare(`
       UPDATE Notification
       SET service_id = NULL
@@ -434,42 +450,39 @@ app.delete('/api/services/:id', (req, res) =>{
     `).run(serviceId);
   });
 
-deleteServiceTransaction();
+  deleteServiceTransaction();
 
-
-    services = services.filter(item => item.id !== serviceId);
-    queues = queues.filter(item => item.serviceId !== serviceId);
-
+  services = services.filter(item => item.id !== serviceId);
+  queues = queues.filter(item => item.serviceId !== serviceId);
 
   return res.json({
     message: 'Service deleted successfully',
     service: deletedService
   });
-
 });
 
-app.post("/api/queues/:serviceId/serve-next", (req, res) =>{
+app.post('/api/queues/:serviceId/serve-next', requireAuth, requireAdmin, (req, res) => {
   const serviceId = Number(req.params.serviceId);
 
-  if(!Number.isInteger(serviceId) || serviceId <= 0){
+  if (!Number.isInteger(serviceId) || serviceId <= 0) {
     return res.status(400).json({
-      error: "Invalid service ID",
+      error: 'Invalid service ID',
     });
   }
 
   const service = services.find((s) => s.id === serviceId);
 
-  if(!service){
+  if (!service) {
     return res.status(404).json({
-      error: "Service not found",
+      error: 'Service not found',
     });
   }
 
   const queue = queues.find((q) => q.serviceId === serviceId);
 
-  if(!queue){
+  if (!queue) {
     return res.status(404).json({
-      error: "Queue not found",
+      error: 'Queue not found',
     });
   }
 
@@ -481,9 +494,8 @@ app.post("/api/queues/:serviceId/serve-next", (req, res) =>{
       AND qe.status = 'waiting'
     LIMIT 1
   `).get(serviceId)) {
-
     return res.status(400).json({
-      error: "No customers are waiting in this queue"
+      error: 'No customers are waiting in this queue'
     });
   }
 
@@ -592,7 +604,6 @@ app.post("/api/queues/:serviceId/serve-next", (req, res) =>{
     completedAt: new Date().toISOString()
   });
 
-
   notifyCloseToServed(queue, service);
 
   return res.status(200).json({
@@ -601,7 +612,6 @@ app.post("/api/queues/:serviceId/serve-next", (req, res) =>{
     remainingCustomers: result.remainingCustomers,
   });
 });
-
 
 app.post('/api/queues/:serviceId/join', (req, res) => {
   const serviceId = Number(req.params.serviceId);
@@ -644,13 +654,13 @@ app.post('/api/queues/:serviceId/join', (req, res) => {
   WHERE service_id = ?
 `).get(serviceId);
 
-if (!sqliteQueue) {
-  return res.status(404).json({
-    error: 'Queue not found in database.'
-  });
-}
+  if (!sqliteQueue) {
+    return res.status(404).json({
+      error: 'Queue not found in database.'
+    });
+  }
 
-const position = queue.customers.length + 1;
+  const position = queue.customers.length + 1;
 
   const databaseUser = userId === undefined
     ? undefined
@@ -746,7 +756,6 @@ app.get('/api/queues/:serviceId', (req, res) => {
     return result;
   });
 
-
   return res.json({
     serviceName: service.name,
     baseDuration: analytics.baseDuration,
@@ -756,8 +765,9 @@ app.get('/api/queues/:serviceId', (req, res) => {
     smartRecommendation,
     customers
   });
-  });
-  app.delete('/api/queues/:serviceId/leave/:customerId', (req, res) => {
+});
+
+app.delete('/api/queues/:serviceId/leave/:customerId', (req, res) => {
   const serviceId = Number(req.params.serviceId);
   const customerId = Number(req.params.customerId);
 
@@ -874,7 +884,6 @@ app.get('/api/queues/:serviceId', (req, res) => {
   });
 });
 
-
 app.get('/api/history', (req, res) => {
   const history = db.prepare(`
     SELECT
@@ -891,7 +900,6 @@ app.get('/api/history', (req, res) => {
 
   return res.json(history);
 });
-
 
 app.get('/api/history/:serviceId', (req, res) => {
   const serviceId = Number(req.params.serviceId);
@@ -927,13 +935,9 @@ app.get('/api/history/:serviceId', (req, res) => {
   return res.json(history);
 });
 
-
-
-
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   app.listen(PORT, () => {
-    console.log(`QueueSmart backend running at http://localhost:${PORT}`);
+    console.log(`QueueSmart backend running on port ${PORT}`);
   });
 }
 

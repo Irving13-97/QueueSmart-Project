@@ -67,7 +67,17 @@ describe('Queue Lifecycle & Wait-Time Logic', () => {
       .post(`/api/queues/${service.id}/join`)
       .send({ customerName: 'Second Person' });
 
-    const serveRes = await request(app).post(`/api/queues/${service.id}/serve-next`);
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'admin@queuesmart.com',
+        password: 'admin123',
+      });
+    const adminToken = loginRes.body.token;
+
+    const serveRes = await request(app)
+      .post(`/api/queues/${service.id}/serve-next`)
+      .set('Authorization', `Bearer ${adminToken}`);
     expect(serveRes.status).toBe(200);
     expect(serveRes.body.servedCustomer.id).toBe(first.body.customer.id);
     expect(serveRes.body.remainingCustomers).toBe(1);
@@ -102,12 +112,21 @@ describe('Queue Lifecycle & Wait-Time Logic', () => {
 
   it('returns 400 when serve-next is called on an empty queue', async () => {
     const service = await createQueueService();
-    const res = await request(app).post(`/api/queues/${service.id}/serve-next`);
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'admin@queuesmart.com',
+        password: 'admin123',
+      });
+
+    const res = await request(app)
+      .post(`/api/queues/${service.id}/serve-next`)
+      .set('Authorization', `Bearer ${loginRes.body.token}`);
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('No customers are waiting in this queue');
   });
-
+  
   it('validates IDs on history lookups', async () => {
     const badIdRes = await request(app).get('/api/history/invalid');
     expect(badIdRes.status).toBe(400);

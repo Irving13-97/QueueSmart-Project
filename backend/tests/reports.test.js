@@ -38,7 +38,10 @@ describe('Administrator reporting', () => {
     const served = await request(app).post(queue + '/join').send({ customerName: customer.name, userId }).expect(201);
     const leaving = await request(app).post(queue + '/join').send({ customerName: 'Guest' }).expect(201);
     await request(app).post(queue + '/join').send({ customerName: 'Still Waiting' }).expect(201);
-    await request(app).post(queue + '/serve-next').expect(200);
+    await request(app)
+      .post(queue + '/serve-next')
+      .auth(adminToken, { type: 'bearer' })
+      .expect(200);
     await request(app).delete(queue + '/leave/' + leaving.body.customer.id).expect(200);
 
     // Fix the served visit's timestamps so the expected wait is exactly 12 minutes.
