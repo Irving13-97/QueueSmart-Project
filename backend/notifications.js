@@ -2,11 +2,11 @@ import express from 'express';
 import db from './database/db.js';
 import { findUserById } from './auth.js';
 
-export const CLOSE_POSITION = 2;
 const MESSAGE_MAX = 200;
 
-// Customer ids still come from the in-memory queue, so this has the same lifetime as the queue
-let notifiedCloseCustomers = new Set();
+// Customer ids still come from the in-memory queue, so these have the same lifetime as the queue
+let notifiedAlmostReady = new Set();
+let notifiedNext = new Set();
 
 const selectNotification = `
   SELECT
@@ -39,7 +39,8 @@ const markViewedStatement = db.prepare(`
 export function resetNotifications() {
   db.prepare('DELETE FROM Notification').run();
   db.prepare(`DELETE FROM sqlite_sequence WHERE name = 'Notification'`).run();
-  notifiedCloseCustomers = new Set();
+  notifiedAlmostReady = new Set();
+  notifiedNext = new Set();
 }
 
 export function createNotification({ userId = null, customerId = null, serviceId = null, type, message }) {
@@ -80,12 +81,15 @@ export function notifyCloseToServed(queue, service) {
 
   queue.customers.forEach((customer, index) => {
     const position = index + 1;
+    const notified = position === 1 ? notifiedNext
+      : position === 2 ? notifiedAlmostReady
+      : null;
 
-    if (position > CLOSE_POSITION || notifiedCloseCustomers.has(customer.id)) {
+    if (!notified || notified.has(customer.id)) {
       return;
     }
 
-    notifiedCloseCustomers.add(customer.id);
+    notified.add(customer.id);
     created.push(createNotification({
       userId: customer.userId ?? null,
       customerId: customer.id,
