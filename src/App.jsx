@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
 import Login from './pages/Login'
 import Register from './pages/Register'
@@ -9,10 +10,24 @@ import AdminDashboard from './pages/AdminDashboard'
 import QueueManagement from './pages/QueueManagement'
 import ServiceManagement from './pages/ServiceManagement'
 import AdminReports from './pages/AdminReports'
+import { showNewBrowserNotifications } from './notifications'
 import './App.css'
 
 
 function App() {
+  useEffect(() => {
+    function checkNotifications() {
+      showNewBrowserNotifications().catch((err) =>
+        console.error('Notification check failed:', err)
+      )
+    }
+
+    checkNotifications()
+    const intervalId = setInterval(checkNotifications, 3000)
+
+    return () => clearInterval(intervalId)
+  }, [])
+
   return (
     <Router>
       <Routes>

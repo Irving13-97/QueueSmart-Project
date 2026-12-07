@@ -70,8 +70,8 @@ export default function QueueStatus() {
 
 loadQueueStatus();
 
-// Automatically refresh queue status every 10 seconds
-const intervalId = setInterval(loadQueueStatus, 10000);
+// Automatically refresh queue status every 3 seconds
+const intervalId = setInterval(loadQueueStatus, 3000);
 
 return () => {
   active = false;

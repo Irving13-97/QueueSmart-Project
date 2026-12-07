@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { apiRequest, getCurrentUser } from '../api';
+import { requestBrowserNotificationPermission } from '../notifications';
 import '../App.css';
 
 export default function JoinQueue() {
@@ -60,6 +61,8 @@ export default function JoinQueue() {
       setError("Please log in before joining a queue.");
       return;
     }
+
+    requestBrowserNotificationPermission();
 
     try {
       const result = await apiRequest(

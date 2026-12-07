@@ -15,9 +15,16 @@ export default function UserDashboard() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    getNotifications()
-      .then(setNotifications)
-      .catch((err) => setNotificationError(err.message));
+    function loadNotifications() {
+      getNotifications()
+        .then(setNotifications)
+        .catch((err) => setNotificationError(err.message));
+    }
+
+    loadNotifications();
+    const intervalId = setInterval(loadNotifications, 3000);
+
+    return () => clearInterval(intervalId);
   }, []);
 
 
@@ -63,7 +70,7 @@ useEffect(() => {
 
   refreshActiveQueue();
 
-  const intervalId = setInterval(refreshActiveQueue, 10000);
+  const intervalId = setInterval(refreshActiveQueue, 3000);
 
   return () => {
     active = false;

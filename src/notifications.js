@@ -6,6 +6,33 @@ export async function getNotifications() {
   return apiRequest(`/api/notifications${query}`);
 }
 
+export async function markNotificationViewed(id) {
+  return apiRequest(`/api/notifications/${id}/viewed`, { method: 'PATCH' });
+}
+
+// Browsers only show the permission prompt when this runs during a user action, like a click.
+export function requestBrowserNotificationPermission() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+}
+
+export async function showNewBrowserNotifications() {
+  const user = getCurrentUser();
+
+  if (!user || !('Notification' in window) || Notification.permission !== 'granted') {
+    return;
+  }
+
+  const notifications = await getNotifications();
+  const unseen = notifications.filter((note) => note.status === 'sent').reverse();
+
+  for (const note of unseen) {
+    new Notification('QueueSmart', { body: note.message, tag: `queuesmart-${note.id}` });
+    await markNotificationViewed(note.id);
+  }
+}
+
 export async function addNotification(message) {
   const user = getCurrentUser();
   return apiRequest('/api/notifications', {
